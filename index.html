@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>가까운 것끼리 모여라! (K-평균 알고리즘)</title>
+    <style>
+        :root {
+            --red-card: #e74c3c; --blue-card: #3498db; --green-card: #2ecc71; 
+            --yellow-card: #f1c40f; --purple-card: #9b59b6;
+            --centroid-card: #c0392b; --font-color: #ffffff;
+            --selection-color: #00ffff; --bg-color: #f4f7f6;
+        }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            text-align: center; background-color: var(--bg-color); color: #333;
+            padding: 15px; user-select: none;
+        }
+        #game-board { max-width: 1200px; margin: auto; display: grid; grid-template-columns: 1fr 250px; gap: 20px; }
+        #main-content { min-width: 0; }
+        #side-panel { text-align: left; }
+        #controls { margin-bottom: 20px; }
+        #message {
+            font-size: 1.2em; font-weight: bold; color: #2980b9;
+            min-height: 40px; margin: 15px 0;
+        }
+        #data-deck, .card-container {
+            display: flex; flex-wrap: wrap; justify-content: center;
+            gap: 8px; min-height: 100px;
+        }
+        #data-deck { border: 2px dashed #bdc3c7; background-color: #ecf0f1; padding: 15px; border-radius: 10px; min-height: 120px; }
+        #groups-wrapper { display: grid; gap: 20px; margin-top: 20px; }
+        .group-area { border: 2px solid #bdc3c7; background-color: white; border-radius: 10px; padding: 10px; min-height: 150px; }
+        .card {
+            width: 50px; height: 70px; display: flex; justify-content: center; align-items: center;
+            font-size: 1.6em; font-weight: bold; border-radius: 6px; color: var(--font-color);
+            cursor: grab; box-shadow: 0 2px 4px rgba(0,0,0,0.2); transition: transform 0.1s, box-shadow 0.1s;
+        }
+        .card.red { background-color: var(--red-card); } .card.blue { background-color: var(--blue-card); }
+        .card.green { background-color: var(--green-card); } .card.yellow { background-color: var(--yellow-card); }
+        .card.purple { background-color: var(--purple-card); }
+        .card.centroid { background-color: var(--centroid-card); cursor: default; }
+        .card.selected { box-shadow: 0 0 0 4px var(--selection-color); transform: scale(1.05); }
+        button { font-size: 1.1em; padding: 12px 25px; margin: 5px; cursor: pointer; border-radius: 8px; border: none; color: white; background-color: #3498db; transition: background-color 0.2s; }
+        button:disabled { background-color: #95a5a6; cursor: not-allowed; }
+        #chart-container { grid-column: 1 / -1; margin-top: 10px; padding: 20px; background: #fff; border-radius: 10px; box-shadow: 0 2px 4px rgba(0,0,0,0.1); }
+        canvas { width: 100%; height: auto; border: 1px solid #ddd; border-radius: 8px; }
+        #history-log { background: white; padding: 15px; border-radius: 10px; box-shadow: 0 2px 4px rgba(0,0,0,0.1); max-height: 400px; overflow-y: auto;}
+        #history-log h3 { margin-top: 0; }
+        #history-log p { margin: 5px 0; font-size: 0.9em; }
+        
+        #dice-roller { position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.5); display: none; justify-content: center; align-items: center; z-index: 100; }
+        .dice { width: 100px; height: 100px; position: relative; transform-style: preserve-3d; }
+        .dice.rolling { animation: roll 2s ease-out; }
+        .face { position: absolute; width: 100px; height: 100px; background: #fff; border: 2px solid #333; font-size: 50px; display: flex; justify-content: center; align-items: center; }
+        .front  { transform: translateZ(50px); } .back   { transform: rotateY(180deg) translateZ(50px); }
+        .right  { transform: rotateY(90deg) translateZ(50px); } .left   { transform: rotateY(-90deg) translateZ(50px); }
+        .top    { transform: rotateX(90deg) translateZ(50px); } .bottom { transform: rotateX(-90deg) translateZ(50px); }
+        @keyframes roll { 0% { transform: rotateX(0deg) rotateY(0deg); } 100% { transform: rotateX(720deg) rotateY(1080deg); } }
+    </style>
+</head>
+<body>
+
+<div id="game-board">
+    <div id="main-content">
+        <h1>가까운 것끼리 모여라! 🎲 (K-평균 알고리즘)</h1>
+        <div id="controls">
+            <button id="startButton">새 게임 시작</button>
+            <button id="nextStepButton" disabled>다음 단계</button>
+        </div>
+        <div id="message"></div>
+        <div id="data-deck" class="card-container"></div>
+        <div id="groups-wrapper"></div>
+    </div>
+    <div id="side-panel">
+        <div id="history-log">
+            <h3>변경 과정 기록</h3>
+        </div>
+    </div>
+    <div id="chart-container">
+        <h2>데이터 분포 그래프</h2>
+        <canvas id="gameChart" width="1100" height="350"></canvas>
+    </div>
+</div>
+
+<div id="dice-roller">
+    <div id="dice" class="dice">
+        <div class="face front">1</div> <div class="face back">6</div>
+        <div class="face right">4</div> <div class="face left">3</div>
+        <div class="face top">5</div>   <div class="face bottom">2</div>
+    </div>
+</div>
+
+<script>
+    // --- DOM 요소 및 게임 상태 변수 ---
+    const startButton = document.getElementById('startButton');
+    const nextStepButton = document.getElementById('nextStepButton');
+    const messageEl = document.getElementById('message');
+    const dataDeckEl = document.getElementById('data-deck');
+    const groupsWrapperEl = document.getElementById('groups-wrapper');
+    const historyLogEl = document.getElementById('history-log');
+    const diceRollerEl = document.getElementById('dice-roller');
+    const canvas = document.getElementById('gameChart');
+    const ctx = canvas.getContext('2d');
+
+    let gameDataCards = [], centroids = [], lastSelectedCardId = null, round = 0;
+    let cardElements = new Map(); 
+
+    // --- 게임 설정 ---
+    async function setupGame() {
+        startButton.disabled = true;
+        const diceRoll = await rollDice();
+        
+        if (diceRoll === 1) {
+            alert("주사위 눈이 1이 나왔습니다. 다시 시도해주세요.");
+            startButton.innerText = "다시 시작";
+            startButton.disabled = false;
+            return;
+        }
+        startButton.innerText = "새 게임 시작";
+        
+        let fullDataDeck = [];
+        const colors = ['red', 'blue', 'green', 'yellow', 'purple'];
+        for (const color of colors) {
+            for (let i = 1; i <= 9; i++) {
+                fullDataDeck.push({id: `${color}-${i}`, value: i, color: color, x: i, y: Math.random() * 10});
+            }
+        }
+        shuffleArray(fullDataDeck);
+        gameDataCards = fullDataDeck.slice(0, 30); 
+        cardElements.clear();
+        gameDataCards.forEach(card => cardElements.set(card.id, createCardElement(card)));
+
+        // ** FIXED: 명확한 중복 방지 로직으로 변경 **
+        const newCentroids = new Set();
+        while (newCentroids.size < diceRoll) {
+            const randomNumber = Math.floor(Math.random() * 9) + 1;
+            newCentroids.add(randomNumber); // Set은 중복된 값을 허용하지 않음
+        }
+        centroids = Array.from(newCentroids).sort((a, b) => a - b);
+
+
+        messageEl.innerText = `주사위 결과: ${diceRoll}! ${diceRoll}개의 그룹으로 카드를 옮겨주세요.`;
+        nextStepButton.disabled = true;
+        historyLogEl.innerHTML = '<h3>변경 과정 기록</h3>';
+        round = 1;
+        logHistory();
+        renderDataDeck();
+        renderGroups();
+        drawGraph();
+        clearAllSelections();
+        startButton.disabled = false;
+    }
+    
+    function rollDice() {
+        return new Promise(resolve => {
+            diceRollerEl.style.display = 'flex';
+            document.getElementById('dice').classList.add('rolling');
+            setTimeout(() => {
+                document.getElementById('dice').classList.remove('rolling');
+                diceRollerEl.style.display = 'none';
+                const result = Math.floor(Math.random() * 6) + 1;
+                resolve(result);
+            }, 2000);
+        });
+    }
+
+    // --- 게임 진행 로직 (중복 방지 강화) ---
+    async function handleNextStep() {
+        nextStepButton.disabled = true;
+        clearAllSelections();
+        
+        const rawNewCentroids = [];
+        for (const centroid of centroids) {
+            const groupContainer = document.getElementById(`group-${centroid}`);
+            const cardValues = Array.from(groupContainer.querySelectorAll('.card')).map(c => parseInt(c.innerText));
+            let newCentroid = centroid;
+            if (cardValues.length > 0) newCentroid = Math.round(cardValues.reduce((a, b) => a + b, 0) / cardValues.length);
+            rawNewCentroids.push(newCentroid);
+        }
+
+        // ** FIXED: 더욱 견고해진 중복 방지 로직 **
+        const finalNewCentroids = [];
+        const used = new Set();
+        for (const val of rawNewCentroids) {
+            let newVal = val;
+            while (used.has(newVal)) {
+                newVal++; // 중복된 값이 있다면 1씩 증가시켜 사용하지 않은 값을 찾음
+            }
+            used.add(newVal);
+            finalNewCentroids.push(newVal);
+        }
+        
+        const oldCentroidsSorted = [...centroids].sort((a,b)=>a-b);
+        const newCentroidsSorted = [...finalNewCentroids].sort((a,b)=>a-b);
+
+        if (JSON.stringify(oldCentroidsSorted) === JSON.stringify(newCentroidsSorted)) {
+            messageEl.innerHTML = '🎉 **정답입니다! 그룹이 더 이상 변하지 않습니다. 게임 종료!**';
+            logHistory(true);
+            startButton.innerText = '새 게임 시작';
+            return;
+        }
+
+        centroids = newCentroidsSorted;
+        round++;
+        logHistory();
+        messageEl.innerText = '평균값으로 새로운 기준을 계산하고, 카드를 최적의 위치로 재분배합니다.';
+        await showCorrectDistribution();
+        messageEl.innerText = '재분배된 그룹을 확인하고, 다시 모든 카드를 알맞은 그룹으로 옮겨주세요.';
+        resetForNextTurn();
+    }
+    
+    function logHistory(isFinished = false) {
+        const p = document.createElement('p');
+        p.innerHTML = `<strong>Round ${round}:</strong> [${centroids.join(', ')}]`;
+        if (isFinished) p.innerHTML += ' 🏁';
+        historyLogEl.appendChild(p);
+        historyLogEl.scrollTop = historyLogEl.scrollHeight;
+    }
+    
+    // --- 나머지 헬퍼 및 렌더링 함수 (생략된 부분 포함) ---
+    const CENTROID_COLORS = ['rgba(231, 76, 60, 0.2)', 'rgba(52, 152, 219, 0.2)', 'rgba(46, 204, 113, 0.2)', 'rgba(241, 196, 15, 0.2)', 'rgba(155, 89, 182, 0.2)', 'rgba(26, 188, 156, 0.2)'];
+    const CARD_COLORS = { red: '#e74c3c', blue: '#3498db', green: '#2ecc71', yellow: '#f1c40f', purple: '#9b59b6' };
+    function shuffleArray(a){for(let i=a.length-1;i>0;i--)[a[i],a[Math.floor(Math.random()*(i+1))]]=[a[Math.floor(Math.random()*(i+1))],a[i]]}
+    function renderDataDeck(){dataDeckEl.innerHTML='';gameDataCards.forEach(c=>{const e=cardElements.get(c.id);if(e.parentElement!==dataDeckEl)dataDeckEl.appendChild(e)})}
+    function renderGroups(){groupsWrapperEl.innerHTML='';groupsWrapperEl.style.gridTemplateColumns=`repeat(${centroids.length},1fr)`;centroids.forEach(c=>{const g=document.createElement('div');g.className='group-area';g.dataset.centroid=c;const h=document.createElement('div');h.className='group-header';h.innerHTML=`<span>기준</span>`;const cc=document.createElement('div');cc.className='card centroid';cc.innerText=c;h.appendChild(cc);const p=document.createElement('div');p.className='card-container';p.id=`group-${c}`;g.appendChild(h);g.appendChild(p);groupsWrapperEl.appendChild(g)});addDropListeners()}
+    function createCardElement(c){const e=document.createElement('div');e.id=c.id;e.className=`card ${c.color}`;e.innerText=c.value;e.draggable=true;e.dataset.cardId=c.id;return e}
+    document.getElementById('game-board').addEventListener('click',e=>{const c=e.target.closest('.card:not(.centroid)'),t=e.target.closest('.card-container');if(c)handleCardSelection(e,c);else if(t)clearAllSelections()});
+    function handleCardSelection(e,c){e.preventDefault();const i=c.dataset.cardId;if(e.shiftKey&&lastSelectedCardId)selectRange(lastSelectedCardId,i);else if(e.ctrlKey||e.metaKey)c.classList.toggle('selected');else{clearAllSelections();c.classList.add('selected')}lastSelectedCardId=c.classList.contains('selected')?i:null}
+    function selectRange(s,e){const a=[...document.querySelectorAll('.card:not(.centroid)')].sort((c1,c2)=>Array.from(c1.parentElement.children).indexOf(c1)-Array.from(c2.parentElement.children).indexOf(c2)),i=a.findIndex(c=>c.dataset.cardId===s),d=a.findIndex(c=>c.dataset.cardId===e);clearAllSelections();const[n,l]=[i,d].sort((a,b)=>a-b);for(let c=n;c<=l;c++)a[c].classList.add('selected')}
+    function clearAllSelections(){document.querySelectorAll('.card.selected').forEach(c=>c.classList.remove('selected'));lastSelectedCardId=null}
+    document.addEventListener('dragstart',e=>{const c=e.target.closest('.card:not(.centroid)');if(!c)return;if(!c.classList.contains('selected')){clearAllSelections();c.classList.add('selected');lastSelectedCardId=c.dataset.cardId}const s=document.querySelectorAll('.card.selected'),i=[...s].map(c=>c.id);e.dataTransfer.setData('application/json',JSON.stringify(i));setTimeout(()=>s.forEach(c=>c.classList.add('dragging')),0)});
+    document.addEventListener('dragend',()=>document.querySelectorAll('.dragging').forEach(c=>c.classList.remove('dragging')));
+    function addDropListeners(){const d=[dataDeckEl,...document.querySelectorAll('.group-area .card-container')];d.forEach(z=>{z.addEventListener('dragover',e=>e.preventDefault());z.addEventListener('drop',e=>{e.preventDefault();let t=e.target.closest('.card-container');if(t){const i=JSON.parse(e.dataTransfer.getData('application/json'));i.forEach(d=>{const e=document.getElementById(d);if(e)t.appendChild(e)});updateNextStepButtonState();drawGraph()}})})};
+    function updateNextStepButtonState(){nextStepButton.disabled=dataDeckEl.querySelectorAll('.card').length>0}
+    function showCorrectDistribution(){return new Promise(r=>{renderGroups();gameDataCards.forEach(c=>{let t=centroids[0],e=Math.abs(c.value-t);centroids.forEach(d=>{const s=Math.abs(c.value-d);if(s<e){e=s;t=d}});document.getElementById(`group-${t}`).appendChild(cardElements.get(c.id))});drawGraph();setTimeout(r,3000)})}
+    function resetForNextTurn(){gameDataCards.forEach(c=>dataDeckEl.appendChild(cardElements.get(c.id)));document.querySelectorAll('.group-area .card-container').forEach(c=>c.innerHTML='');updateNextStepButtonState()}
+    function drawGraph(){ctx.clearRect(0,0,canvas.width,canvas.height);drawVoronoiRegions();drawDataPoints();drawCentroids()}
+    function drawVoronoiRegions(){const c=centroids.map(p=>({x:p*100,y:canvas.height/2}));for(let x=0;x<canvas.width;x+=5)for(let y=0;y<canvas.height;y+=5){let i=0,m=Infinity;for(let j=0;j<c.length;j++){const d=Math.hypot(x-c[j].x,y-c[j].y);if(d<m){m=d;i=j}}ctx.fillStyle=CENTROID_COLORS[i%CENTROID_COLORS.length];ctx.fillRect(x,y,5,5)}}
+    function drawDataPoints(){const p=new Set([...document.querySelectorAll('.group-area .card')].map(c=>c.id));gameDataCards.forEach(c=>{if(p.has(c.id)){const x=c.x*100,y=c.y/10*(canvas.height-60)+30;ctx.fillStyle=CARD_COLORS[c.color];ctx.strokeStyle='black';ctx.lineWidth=1;switch(c.color){case'red':drawCircle(x,y,15);break;case'blue':drawTriangle(x,y,35);break;case'green':drawSquare(x,y,28);break;case'yellow':drawStar(x,y,18);break;case'purple':drawCircle(x,y,15);break}ctx.fillStyle='white';ctx.font='bold 16px sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(c.value,x,y)}})}
+    function drawCircle(x,y,r){ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fill();ctx.stroke()}
+    function drawSquare(x,y,s){ctx.beginPath();ctx.rect(x-s/2,y-s/2,s,s);ctx.fill();ctx.stroke()}
+    function drawTriangle(x,y,h){const w=h*(2/Math.sqrt(3));ctx.beginPath();ctx.moveTo(x,y-h/2);ctx.lineTo(x-w/2,y+h/2);ctx.lineTo(x+w/2,y+h/2);ctx.closePath();ctx.fill();ctx.stroke()}
+    function drawStar(x,y,r){let rot=Math.PI/2*3;ctx.beginPath();ctx.moveTo(x,y-r);for(let i=0;i<5;i++){ctx.lineTo(x+Math.cos(rot)*r,y+Math.sin(rot)*r);rot+=Math.PI*2/10;ctx.lineTo(x+Math.cos(rot)*r/2,y+Math.sin(rot)*r/2);rot+=Math.PI*2/10}ctx.closePath();ctx.fill();ctx.stroke()}
+    function drawCentroids(){centroids.forEach((c,i)=>{const x=c*100,y=canvas.height/2;ctx.font='bold 24px sans-serif';ctx.fillStyle=CENTROID_COLORS[i%CENTROID_COLORS.length].replace('0.2','1');ctx.fillText('★',x,y);ctx.fillStyle='white';ctx.strokeText(c,x,y+1);ctx.fillText(c,x,y+1)})}
+    startButton.addEventListener('click',setupGame);nextStepButton.addEventListener('click',handleNextStep);
+
+</script>
+</body>
+</html>
